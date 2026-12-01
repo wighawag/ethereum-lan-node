@@ -142,7 +142,7 @@ Things worth knowing when packaging:
 
 - **Build the web app with same-host URLs** (`PUBLIC_NODE_URL="//:8545"`, a faucet at `//:34010`, a room server at the page's host and its own port), so one build works on every address the box answers on.
 - **Deploy deterministically** (CREATE2 through the predeployed proxy): then the addresses the web build embeds are right on every box and after every reset, and the build can even run its deploy against a throwaway chain from the same genesis to get them.
-- **Pin anything a build derives from git**: there is no `.git` in the Nix sandbox. A SvelteKit config that falls back to a timestamp computes a different one in each build process, and the prerendered HTML then names a different build than its JS, so the page renders and never hydrates.
+- **Pin anything a build derives from git**: there is no `.git` in the Nix sandbox. A SvelteKit config that falls back to a timestamp computes a different one in each build process, and the prerendered HTML then names a different build than its JS, so the page renders and never hydrates. `lib.mkRockethGame` exports `SVELTEKIT_VERSION_NAME` (the flake's revision) to the web build for a config to read before git, and on a tree still on SvelteKit 2 also rewrites the fallback line of its `svelte.config.js`.
 
 ### A game from the template tree
 
