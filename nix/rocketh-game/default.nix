@@ -237,12 +237,19 @@ in
       runHook preWebBuild
 
       pushd web
-      # svelte.config.js names the build after `git rev-parse`, falling back to a
+      # The web config names the build after `git rev-parse`, falling back to a
       # timestamp that each build process computes differently, and then the
       # prerendered HTML names another build than its JS and never hydrates (as
       # found in conquest-demo's nix/lan.nix). There is no git here: pin it.
-      substituteInPlace svelte.config.js \
-        --replace-fail 'let VERSION = `timestamp_''${Date.now()}`;' 'let VERSION = "${rev}";'
+      # On SvelteKit 3 the tree's config (web/kit.config.ts) reads this
+      # variable before git; a tree still on SvelteKit 2 keeps its
+      # svelte.config.js, which has no such read, so its fallback line is
+      # replaced as before.
+      export SVELTEKIT_VERSION_NAME="${rev}"
+      if [ -e svelte.config.js ]; then
+        substituteInPlace svelte.config.js \
+          --replace-fail 'let VERSION = `timestamp_''${Date.now()}`;' 'let VERSION = "${rev}";'
+      fi
       # PWA icons: cosmetic on a LAN (no service worker over plain http).
       pnpm generate-pwa-icons || echo "${pname}: pwa icons skipped"
       pnpm exec svelte-kit sync
