@@ -95,6 +95,7 @@
   fetchurl,
   nodejs_24,
   pnpm_10,
+  pnpm_11,
   fetchPnpmDeps,
   pnpmConfigHook,
   writeShellApplication,
@@ -102,9 +103,22 @@
   foundry,
   jq,
 }: let
-  pnpm = pnpm_10;
   webConfig = lib.importJSON "${src}/web/src/web-config.json";
   packageJson = lib.importJSON "${src}/package.json";
+  # The pnpm major the repo pins (packageManager): a tree still on pnpm 10
+  # keeps pnpm 10 (pnpm 11 ignores its onlyBuiltDependencies and refuses its
+  # lockfile's fresh packages), anything else gets pnpm 11.
+  onPnpm10 = lib.hasPrefix "pnpm@10." (packageJson.packageManager or "");
+  pnpm =
+    if onPnpm10
+    then pnpm_10
+    else pnpm_11;
+  # fetchPnpmDeps refuses fetcherVersion 3 with pnpm 11; a pnpm 10 tree keeps
+  # 3, so its pnpmDepsHash does not change.
+  fetcherVersion =
+    if onPnpm10
+    then 3
+    else 5;
   # The argument when given, else the package.json "lan" field's, else null.
   fromRepo = packageJson.lan or {};
   value = arg: field:
@@ -184,8 +198,7 @@ in
 
     pnpmDeps = fetchPnpmDeps {
       inherit (finalAttrs) pname version src;
-      inherit pnpm;
-      fetcherVersion = 3;
+      inherit pnpm fetcherVersion;
       hash = hash';
     };
 
@@ -194,7 +207,8 @@ in
       SOLC_PATH = "${soljson}";
       HARDHAT_DISABLE_TELEMETRY_PROMPT = "true";
       # package.json pins a pnpm (packageManager), which pnpm would otherwise
-      # try to download to run itself as; the one nixpkgs gives is a 10 too.
+      # try to download to run itself as; the one nixpkgs gives has the same
+      # major (see `pnpm` above).
       npm_config_manage_package_manager_versions = "false";
     };
 
