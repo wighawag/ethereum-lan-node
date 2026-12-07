@@ -32,7 +32,7 @@ Note that if you wnat to change the genesis config, after updating genesis.json 
 
 we use blockscout as the blockchain explorer
 
-We include it as a submodule
+It used to be included as a submodule (`legacy/blockscout`, wighawag/blockscout at b9115d9945940cfd9d053427c3545a779f250c75); it was removed because the empty folder a submodule leaves in a `github:` source gives the flake a different hash in Nix 2.34 and 2.35. Clone it into `legacy/blockscout` to use this setup. `legacy/AutoHotspot-Installer` (wighawag/AutoHotspot-Installer at 8440c8fb5a76803b5f4f14a71324aff72421511e) was removed with it.
 
 to run it, you have to have geth running first
 

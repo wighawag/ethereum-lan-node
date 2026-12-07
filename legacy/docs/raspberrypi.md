@@ -4,12 +4,9 @@ We assume you have the networking configured. Personally my ideal setup is that 
 
 Else you can have a Access Point / Wifi Client Switcher following the doc [here](docs/ap-switch.md)
 
-## We bundle AutoHotsport-Installer as submodule
+## AutoHotspot-Installer
 
-```sh
-git clone --recurse-submodules git@github.com:wighawag/ethereum-lan-node.git
-cd ethereum-lan-node
-```
+It used to be a submodule here; it is no longer (see `legacy/README.md`). Clone wighawag/AutoHotspot-Installer at 8440c8fb5a76803b5f4f14a71324aff72421511e into `legacy/AutoHotspot-Installer`, then from `legacy/`:
 
 ```sh
 sudo apt install hostapd dnsmasq
