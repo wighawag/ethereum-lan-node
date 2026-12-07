@@ -146,37 +146,79 @@ Things worth knowing when packaging:
 
 ### A game from the template tree
 
-A game built on wighawag's template tree (jolly-roger and its descendants: hardhat + rocketh in `contracts/`, SvelteKit in `web/`) does not write any of the above: `lib.mkRockethGame` builds the whole package, and the game's flake carries only the call and its own values.
+A game built on wighawag's template tree (jolly-roger and its descendants: hardhat + rocketh in `contracts/`, SvelteKit in `web/`) does not write any of the above: `lib.mkRockethGame` builds the whole package, and the game's flake carries only the call. The templates carry no LAN package (a template is never put on a box): a game that goes on one adds this `flake.nix`, then `nix flake lock`, and `git add`s both (a `git+file` source sees only what git tracks, the hash file below included); where its template already has a flake (template-zk-game's, a devshell pinning nargo), it adds the `ethereum-lan-node` input and the `lan` output to that one.
 
 ```nix
-inputs.ethereum-lan-node = {
-  url = "github:wighawag/ethereum-lan-node";
-  inputs.nixpkgs.follows = "nixpkgs";
-};
-# in outputs:
-packages.x86_64-linux.lan = ethereum-lan-node.lib.mkRockethGame pkgs {
-  src = self;
-  rev = self.shortRev or self.dirtyShortRev or "unknown";
-};
+{
+  description = "The game packaged for a LAN box (github:wighawag/ethereum-lan-node): nix build .#lan";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    ethereum-lan-node = {
+      url = "github:wighawag/ethereum-lan-node";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+  outputs = {
+    self,
+    nixpkgs,
+    ethereum-lan-node,
+  }: {
+    # x86_64-linux only, as the box is.
+    packages.x86_64-linux.lan = ethereum-lan-node.lib.mkRockethGame nixpkgs.legacyPackages.x86_64-linux {
+      src = self;
+      rev = self.shortRev or self.dirtyShortRev or "unknown";
+    };
+  };
+}
 ```
 
-The game's own values are plain data, in a `"lan"` field of its root `package.json`: the pnpm dependencies' hash (`pnpmDepsHash`, required) and optionally `name`, `title`, `description`, `deployBin`, `solc`, `preBuild` (shell run before the contracts compile) and `preWebBuild` (shell run once the addresses are exported, before the web app is built: what else needs them, such as a game's indexer), which [`nix/rocketh-game/default.nix`](nix/rocketh-game/default.nix) documents. So the flake above is the same in every game, and an argument passed to the function wins over the field. The build runs the pnpm major the game's `packageManager` pins: pnpm 10 for `pnpm@10.*`, pnpm 11 otherwise (with fetchPnpmDeps' `fetcherVersion` 5, so moving a game from pnpm 10 to 11 changes its `pnpmDepsHash`).
+The game's own values are plain data, so the flake above is the same in every game:
+
+- **`nix/pnpm-deps.hash`** (required): one line, fetchPnpmDeps' hash of the packages `pnpm-lock.yaml` names. After any lockfile change (one merged from a template included), write `sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=` there and run `nix build git+file://$PWD#lan.pnpmDeps`, which fails with the right value (`got:`). Do not rely on a build passing: Nix trusts a hash it has already seen, so a stale one can quietly get another repo's packages. It is a file of its own because it changes with every lockfile change, and a line in a file the templates also change would conflict at every update. It used to be `"lan".pnpmDepsHash` in `package.json`: one left there is refused, with a message saying to move it.
+- **A `"lan"` field in the root `package.json`**, optional: `name`, `title`, `description`, `deployBin`, `solc`, `preBuild` (shell run before the contracts compile) and `preWebBuild` (shell run once the addresses are exported, before the web app is built: what else needs them, such as a game's indexer), which [`nix/rocketh-game/default.nix`](nix/rocketh-game/default.nix) documents.
+- **A `web/.env.lan`, if the game adds one**: it replaces the same-host urls below.
+
+An argument passed to the function wins over the file, and over the field for the other values; a `"lan".pnpmDepsHash` is refused whatever is passed. The build runs the pnpm major the game's `packageManager` pins: pnpm 10 for `pnpm@10.*`, pnpm 11 otherwise (with fetchPnpmDeps' `fetcherVersion` 5, so moving a game from pnpm 10 to 11 changes its hash).
 
 ```json
 "lan": {
-  "pnpmDepsHash": "sha256-...",
   "preBuild": "pnpm --filter ./circuits exec tsc",
   "deployBin": "duel-deploy"
 }
 ```
 
-The build has no network. It compiles with the official solc WASM build, deploys into a throwaway chain with the box's chain id to learn the addresses, exports them to the web app with the box's chain described, and builds the web app with same-host urls ([`nix/rocketh-game/env.lan`](nix/rocketh-game/env.lan), unless the game has its own `web/.env.lan`). The deploy command it ships replays the recorded transactions on the box with `cast`, skipping what is already there, so the box can run it on every boot.
+The build has no network. It compiles with the official solc WASM build, deploys into a throwaway chain with the box's chain id to learn the addresses, exports them to the web app with the box's chain described, and builds the web app with same-host urls ([`nix/rocketh-game/env.lan`](nix/rocketh-game/env.lan), unless the game has its own `web/.env.lan`). The deploy command it ships replays the recorded transactions on the box with `cast`, skipping what is already there, so the box can run it on every boot. Anything the game needs at play time must come from the box too: a font, an icon or a proving key fetched from a CDN is a page that breaks there.
 
 What the game's repo must still carry, since nothing outside it can supply it:
 
 - `path: process.env.SOLC_PATH || undefined` on each solc profile in `contracts/hardhat.config.ts`;
 - `withGuardRecording(extensions)` in `contracts/rocketh/deploy.ts` (with `contracts/rocketh/guard-recording.ts`), so a guarded setup call reports its guard to the build;
 - deploy scripts that deploy with `deterministic: true` and send every other transaction as an `execute` with a `guard`. The build refuses anything else and names the transaction, because a box replaying it on every boot would repeat it.
+
+The templates carry these, so a game made from one has them already.
+
+**Check it in CI**, not in a local verify: on a machine that has built the old hash, `nix build` trusts it and passes with a stale one (`nix build --rebuild git+file://$PWD#lan.pnpmDeps` fetches again and compares). This job, on a fresh machine, fails on a stale hash, on a deploy the box could not replay and on a broken web build.
+
+```yaml
+# .github/workflows/lan.yml
+name: LAN package
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  lan:
+    runs-on: ubuntu-latest
+    steps:
+      # The build reads the checkout's files: images kept in Git LFS must be there.
+      - uses: actions/checkout@v5
+        with:
+          lfs: true
+      - uses: cachix/install-nix-action@v31
+      - run: nix build .#lan -L
+```
+
+A game that also wants to run its e2e suite against the package as a box runs it has `scripts/rehearse-lan.sh` from jolly-roger's `with/local-signer` and the templates built on it: `bash scripts/rehearse-lan.sh` builds `.#lan` (or takes `E2E_LAN_PACKAGE`), starts geth from the box's genesis, the deploy twice, the faucet and the page on this machine's LAN address, and runs the suite with no internet.
 
 ### Adding, updating, removing
 
@@ -260,9 +302,12 @@ All under `services.ethereumLanNode`:
 ```
 nix build .#checks.x86_64-linux.vm -L
 nix build .#checks.x86_64-linux.wired -L
+nix build .#checks.x86_64-linux.rocketh-game-args
 ```
 
 boots the whole box in a VM with no internet, with two simulated radios: it checks the chain, the faucet, the explorer (including that it answers on whatever host it is reached by), a deterministic game deploy, a phone joining the hotspot with WPA2 and getting a DHCP lease, and the reset. `wired` covers the Ethernet port: a link-local laptop reaching a box without the fallback server, a PC on a switch getting its address from the box, a router joining that switch (the box steps aside, the PC moves and keeps reaching the box by name), and a box booting onto a network with a router (it never serves).
+
+`rocketh-game-args` only evaluates: where `lib.mkRockethGame` takes a game's pnpm hash from (`nix/pnpm-deps.hash`, an argument, never the old package.json field), over the fixture repos in `nix/tests/rocketh-game-args/`.
 
 Not covered yet: a deploy from a fully offline laptop, `<hostname>.local` from a phone on the hotspot, and a pulled Ethernet cable (the fallback server stops on lost carrier; the test never unplugs).
 
@@ -284,6 +329,7 @@ nix/pkgs/                 faucet-server and the example game
 nix/rocketh-game/         lib.mkRockethGame: a template-tree game's package
 nix/tests/vm.nix          the VM test
 nix/tests/wired.nix       the Ethernet port's VM test
+nix/tests/rocketh-game-args/  where mkRockethGame reads a game's hash from (evaluation only)
 docs/adr/                 decisions and why
 examples/host.nix         a minimal host to start from
 legacy/                   the old docker compose setup

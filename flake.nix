@@ -21,9 +21,9 @@
     # A game from wighawag's template tree (jolly-roger and everything built on
     # it), packaged for the box: `lan = ethereum-lan-node.lib.mkRockethGame pkgs
     # {src = self; rev = ...;};` in the game's own flake, which reads the game's
-    # own values from the `"lan"` field of its package.json. Takes the game's
-    # `pkgs`, so it builds with the game's nixpkgs (which the pnpm hash depends
-    # on). See
+    # pnpm hash from its nix/pnpm-deps.hash and its other values from the
+    # `"lan"` field of its package.json. Takes the game's `pkgs`, so it builds
+    # with the game's nixpkgs (which the pnpm hash depends on). See
     # nix/rocketh-game/default.nix for the arguments and what the repo must
     # carry, and "A game from the template tree" in README.md.
     #
@@ -91,6 +91,12 @@
       wired = import ./nix/tests/wired.nix {
         inherit pkgs lib;
         module = self.nixosModules.default;
+      };
+      # Where lib.mkRockethGame takes a game's pnpmDepsHash from (evaluation
+      # only, over fixture repos).
+      rocketh-game-args = import ./nix/tests/rocketh-game-args {
+        inherit pkgs;
+        inherit (self.lib) mkRockethGame;
       };
     };
 

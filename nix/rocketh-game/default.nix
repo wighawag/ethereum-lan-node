@@ -43,23 +43,27 @@
   # The repo, and the revision the web build is named after.
   src,
   rev ? "unknown",
-  # THE GAME'S OWN VALUES. Each is read from the `"lan"` field of the repo's
-  # root package.json, so a game carries them as plain data and no Nix:
+  # THE GAME'S OWN VALUES, as plain data and no Nix. The hash is alone in a
+  # file, since it changes with every lockfile change; the others are read from
+  # the `"lan"` field of the repo's root package.json:
   #
   #   "lan": {
-  #     "pnpmDepsHash": "sha256-...",
   #     "preBuild": "pnpm --filter ./circuits exec tsc",
   #     "deployBin": "duel-deploy"
   #   }
   #
-  # An argument given here wins over the field (a host may override one).
+  # An argument given here wins over the file, and over the field for the
+  # other values (a host may override one); a `"lan".pnpmDepsHash` is refused
+  # whatever is passed.
   #
   # pnpmDepsHash (REQUIRED): fetchPnpmDeps' hash of the packages the repo's
-  # pnpm-lock.yaml names. After any lockfile change, set it to
-  # sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= and run
-  # `nix build git+file://$PWD#lan.pnpmDeps`, which fails with the right value.
-  # Do not rely on a build passing: Nix trusts a hash it has already seen, so a
-  # stale hash can quietly get another repo's packages.
+  # pnpm-lock.yaml names, read from nix/pnpm-deps.hash (one line). After any
+  # lockfile change, write sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  # there and run `nix build git+file://$PWD#lan.pnpmDeps`, which fails with the
+  # right value. Do not rely on a build passing: Nix trusts a hash it has
+  # already seen, so a stale hash can quietly get another repo's packages. A
+  # `"lan".pnpmDepsHash`, where it used to be, is refused, so that a stale one
+  # never hides.
   pnpmDepsHash ? null,
   # Default: the root package.json's "name"; the package is "<name>-lan".
   name ? null,
@@ -125,13 +129,25 @@
     if arg != null
     then arg
     else fromRepo.${field} or null;
+  # The hash: the argument, else nix/pnpm-deps.hash. Never the package.json
+  # field it used to be read from: one left there is refused.
+  hashFile = "${src}/nix/pnpm-deps.hash";
   hash' =
-    if value pnpmDepsHash "pnpmDepsHash" != null
-    then value pnpmDepsHash "pnpmDepsHash"
+    if fromRepo ? pnpmDepsHash
+    then
+      throw (
+        "${packageJson.name}: package.json's \"lan\".pnpmDepsHash is no longer read. "
+        + "Move its value to nix/pnpm-deps.hash (one line) and remove the field."
+      )
+    else if pnpmDepsHash != null
+    then pnpmDepsHash
+    else if builtins.pathExists hashFile
+    then lib.trim (builtins.readFile hashFile)
     else
       throw (
-        "${packageJson.name}: no pnpmDepsHash. Add \"lan\": {\"pnpmDepsHash\": \"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"} "
-        + "to package.json and run `nix build git+file://$PWD#lan.pnpmDeps`, which fails with the right value."
+        "${packageJson.name}: no pnpmDepsHash. Write sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= "
+        + "to nix/pnpm-deps.hash, `git add` it (a git+file source sees only what git tracks), "
+        + "and run `nix build git+file://$PWD#lan.pnpmDeps`, which fails with the right value."
       );
   name' = value name "name";
   title' = value title "title";
