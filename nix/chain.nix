@@ -7,11 +7,19 @@
 # which is what lets a game's web build carry its contract addresses.
 #
 # The genesis is geth 1.17's own dev genesis (all fork system contracts and
-# the blob schedule geth now insists on) with three changes: chain id
+# the blob schedule geth now insists on) with four changes: chain id
 # 19216801, the 20 accounts of the `test test ... junk` mnemonic at 10000 ETH
-# each instead of a random dev account, and the deterministic-deployment proxy
+# each instead of a random dev account, the deterministic-deployment proxy
 # (0x4e59b44847b379578588920ca78fbf26c0b4956c, the code anvil and hardhat
-# predeploy) so CREATE2 deployments land at the same address everywhere.
+# predeploy) so CREATE2 deployments land at the same address everywhere, and a
+# block gas limit of 60,000,000 (mainnet's, EIP-7935's default, and geth's own
+# `--miner.gaslimit` target) from block 0, where the dev genesis has 11,500,000:
+# a game's transaction may declare a limit up to EIP-7825's per-transaction cap
+# (16,777,216), and one above the block's is refused outright, not merely slow
+# (conquest's reveals declare 15,000,000). Changing the gas limit changes the
+# genesis hash, which every game's package records: a game takes it by
+# updating its flake input and rebuilding, and a box keeps the chain it has
+# until its chain directory is reset.
 #
 # WHY INIT FAILURE IS FATAL HERE: with an unusable genesis `geth init` fails,
 # and `geth --dev` then starts happily on its DEFAULT dev chain (id 1337, a

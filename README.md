@@ -14,7 +14,7 @@ The previous Ubuntu + docker compose version is in [`legacy/`](legacy/README.md)
 | 34010 | faucet (1 ETH a claim, no captcha) |
 | one per game | each game's static site, plus any port its own server uses |
 
-The genesis ([`nix/genesis.json`](nix/genesis.json)) funds the 20 accounts of the `test test test test test test test test test test test junk` mnemonic with 10000 ETH each and predeploys the deterministic-deployment proxy at `0x4e59b44847b379578588920ca78fbf26c0b4956c`, so CREATE2 deployments land at the same address on every box and after every reset. Every key involved is public: this is a toy chain.
+The genesis ([`nix/genesis.json`](nix/genesis.json)) funds the 20 accounts of the `test test test test test test test test test test test junk` mnemonic with 10000 ETH each and predeploys the deterministic-deployment proxy at `0x4e59b44847b379578588920ca78fbf26c0b4956c`, so CREATE2 deployments land at the same address on every box and after every reset. Its block gas limit is mainnet's, 60,000,000, from block 0, so any transaction under EIP-7825's per-transaction cap fits in a block. Every key involved is public: this is a toy chain.
 
 Everything is in the system closure: the blockscout images are pinned by digest and never pulled, npm dependencies are vendored at build time, and the solc compilers are preloaded. The VM test runs with no network to prove it. The box survives a pulled power cable (geth, postgres and ext4 recover on their own).
 
