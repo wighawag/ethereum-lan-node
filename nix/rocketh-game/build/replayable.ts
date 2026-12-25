@@ -22,11 +22,9 @@
  * so running the deploy on every boot never repeats it. An unguarded call is
  * refused, since the box could not tell whether it already happened.
  */
+import {getContractAddress, slice, type Hex} from 'viem';
+import type {Provider} from './chain.js';
 import type {Check, Recorded} from './record.js';
-/** What this needs of a provider (hardhat's, or any EIP-1193 one). */
-type Provider = {
-	request(args: {method: string; params?: unknown[]}): Promise<unknown>;
-};
 
 /** The deterministic-deployment proxy (github:Arachnid/deterministic-deployment-proxy). */
 export const FACTORY = '0x4e59b44847b379578588920ca78fbf26c0b4956c';
@@ -119,17 +117,26 @@ export async function replayableTransactions(
 							: ''),
 				);
 			}
-			// What the factory deploys there: it returns the address it created.
-			const address = (await provider.request({
-				method: 'eth_call',
-				params: [
-					{from: tx.from, to: FACTORY, data: tx.input},
-					`0x${(n - 1).toString(16)}`,
-				],
-			})) as string;
+			// The factory reverts when nothing was created (a constructor that
+			// reverts, an address already taken).
+			const receipt = (await provider.request({
+				method: 'eth_getTransactionReceipt',
+				params: [tx.hash],
+			})) as {status: string};
+			if (BigInt(receipt.status) !== 1n)
+				throw new Error(
+					`block ${n} has a deployment through the factory that failed (${tx.hash})`,
+				);
+			// Where the factory put it: computed, since asking it means a call at
+			// the block before, and rocketh's in-process chain keeps no past state.
 			transactions.push({
 				account,
-				address: `0x${address.slice(-40)}`,
+				address: getContractAddress({
+					opcode: 'CREATE2',
+					from: FACTORY,
+					salt: slice(tx.input as Hex, 0, 32),
+					bytecode: slice(tx.input as Hex, 32),
+				}).toLowerCase(),
 				data: tx.input,
 			});
 		}

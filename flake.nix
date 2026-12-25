@@ -29,7 +29,7 @@
     #
     # `solc` defaults to null HERE, not only in the function: callPackage fills
     # any argument nixpkgs has an attribute for, and nixpkgs has a native `solc`
-    # (not the WASM build `solc` describes), so an unset one would get that.
+    # (not the {version, hash} `solc` describes), so an unset one would get that.
     #
     # `genesisHash` is the box's block 0, computed by this flake's geth (the
     # game's nixpkgs' when its input follows it, as the README's does). The
@@ -92,10 +92,17 @@
         inherit pkgs lib;
         module = self.nixosModules.default;
       };
-      # Where lib.mkRockethGame takes a game's pnpmDepsHash from (evaluation
-      # only, over fixture repos).
+      # Where lib.mkRockethGame takes a game's pnpmDepsHash and toolchain from
+      # (evaluation only, over fixture repos).
       rocketh-game-args = import ./nix/tests/rocketh-game-args {
         inherit pkgs;
+        inherit (self.lib) mkRockethGame;
+      };
+      # lib.mkRockethGame builds a small game with Hardhat and with forge, and
+      # its deploy command runs against geth.
+      rocketh-game = import ./nix/tests/rocketh-game {
+        inherit pkgs lib;
+        genesisHash = self.packages.${system}.genesis-hash;
         inherit (self.lib) mkRockethGame;
       };
     };

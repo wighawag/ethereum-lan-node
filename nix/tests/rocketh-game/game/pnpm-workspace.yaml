@@ -1,0 +1,15 @@
+packages:
+  - "web"
+  - "contracts"
+
+allowBuilds:
+  esbuild: false
+
+# The author's own packages, taken the day they come out.
+minimumReleaseAgeExclude:
+  - "@rocketh/*"
+  - "@webevm/*"
+  - evm2-wasm
+  - hardhat-deploy
+  - rocketh
+  - webevm

@@ -146,7 +146,7 @@ Things worth knowing when packaging:
 
 ### A game from the template tree
 
-A game built on wighawag's template tree (jolly-roger and its descendants: hardhat + rocketh in `contracts/`, SvelteKit in `web/`) does not write any of the above: `lib.mkRockethGame` builds the whole package, and the game's flake carries only the call. The templates carry no LAN package (a template is never put on a box): a game that goes on one adds this `flake.nix`, then `nix flake lock`, and `git add`s both (a `git+file` source sees only what git tracks, the hash file below included); where its template already has a flake (template-zk-game's, a devshell pinning nargo), it adds the `ethereum-lan-node` input and the `lan` output to that one.
+A game built on wighawag's template tree (jolly-roger and its descendants: rocketh in `contracts/`, with Hardhat or forge, SvelteKit in `web/`) does not write any of the above: `lib.mkRockethGame` builds the whole package, and the game's flake carries only the call. The templates carry no LAN package (a template is never put on a box): a game that goes on one adds this `flake.nix`, then `nix flake lock`, and `git add`s both (a `git+file` source sees only what git tracks, the hash file below included); where its template already has a flake (template-zk-game's, a devshell pinning nargo), it adds the `ethereum-lan-node` input and the `lan` output to that one.
 
 ```nix
 {
@@ -175,7 +175,7 @@ A game built on wighawag's template tree (jolly-roger and its descendants: hardh
 The game's own values are plain data, so the flake above is the same in every game:
 
 - **`nix/pnpm-deps.hash`** (required): one line, fetchPnpmDeps' hash of the packages `pnpm-lock.yaml` names. After any lockfile change (one merged from a template included), write `sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=` there and run `nix build git+file://$PWD#lan.pnpmDeps`, which fails with the right value (`got:`). Do not rely on a build passing: Nix trusts a hash it has already seen, so a stale one can quietly get another repo's packages. It is a file of its own because it changes with every lockfile change, and a line in a file the templates also change would conflict at every update. It used to be `"lan".pnpmDepsHash` in `package.json`: one left there is refused, with a message saying to move it.
-- **A `"lan"` field in the root `package.json`**, optional: `name`, `title`, `description`, `deployBin`, `solc`, `preBuild` (shell run before the contracts compile) and `preWebBuild` (shell run once the addresses are exported, before the web app is built: what else needs them, such as a game's indexer), which [`nix/rocketh-game/default.nix`](nix/rocketh-game/default.nix) documents.
+- **A `"lan"` field in the root `package.json`**, optional: `name`, `title`, `description`, `deployBin`, `toolchain`, `solc`, `preBuild` (shell run before the contracts compile) and `preWebBuild` (shell run once the addresses are exported, before the web app is built: what else needs them, such as a game's indexer), which [`nix/rocketh-game/default.nix`](nix/rocketh-game/default.nix) documents.
 - **A `web/.env.lan`, if the game adds one**: it replaces the same-host urls below.
 
 An argument passed to the function wins over the file, and over the field for the other values; a `"lan".pnpmDepsHash` is refused whatever is passed. The build runs the pnpm major the game's `packageManager` pins: pnpm 10 for `pnpm@10.*`, pnpm 11 otherwise (with fetchPnpmDeps' `fetcherVersion` 5, so moving a game from pnpm 10 to 11 changes its hash).
@@ -187,15 +187,39 @@ An argument passed to the function wins over the file, and over the field for th
 }
 ```
 
-The build has no network. It compiles with the official solc WASM build, deploys into a throwaway chain with the box's chain id to learn the addresses, exports them to the web app with the box's chain described, and builds the web app with same-host urls ([`nix/rocketh-game/env.lan`](nix/rocketh-game/env.lan), unless the game has its own `web/.env.lan`). The deploy command it ships replays the recorded transactions on the box with `cast`, skipping what is already there, so the box can run it on every boot. Anything the game needs at play time must come from the box too: a font, an icon or a proving key fetched from a CDN is a page that breaks there.
+The build has no network. It compiles with the game's own toolchain (below) and the official solc build, deploys into a throwaway chain with the box's chain id to learn the addresses, exports them to the web app with the box's chain described, and builds the web app with same-host urls ([`nix/rocketh-game/env.lan`](nix/rocketh-game/env.lan), unless the game has its own `web/.env.lan`). The deploy command it ships replays the recorded transactions on the box with `cast`, skipping what is already there, so the box can run it on every boot. Anything the game needs at play time must come from the box too: a font, an icon or a proving key fetched from a CDN is a page that breaks there.
+
+**The toolchain** is Hardhat when `contracts/` holds a `hardhat.config.ts`, forge when it holds a `foundry.toml`. A repo that holds both, a Hardhat game with a `foundry.toml` for its Solidity tests included, must say which one builds the game, `"toolchain": "hardhat"` or `"forge"` in the `"lan"` field; that, neither config, or a toolchain named without its config stops the build with a message. Both compile with the `production` profile.
 
 What the game's repo must still carry, since nothing outside it can supply it:
 
-- `path: process.env.SOLC_PATH || undefined` on each solc profile in `contracts/hardhat.config.ts`;
+- with Hardhat, `path: process.env.SOLC_PATH || undefined` on each solc profile in `contracts/hardhat.config.ts`;
+- with forge, what [Building with forge](#building-with-forge) lists;
 - `withGuardRecording(extensions)` in `contracts/rocketh/deploy.ts` (with `contracts/rocketh/guard-recording.ts`), so a guarded setup call reports its guard to the build;
 - deploy scripts that deploy with `deterministic: true` and send every other transaction as an `execute` with a `guard`. The build refuses anything else and names the transaction, because a box replaying it on every boot would repeat it.
 
-The templates carry these, so a game made from one has them already.
+The templates carry these for Hardhat, so a game made from one has them already.
+
+#### Building with forge
+
+The build runs `forge build` and `rocketh-forge artifacts`, then the deploy scripts on rocketh's in-process chain. It needs:
+
+- **a `[profile.production]` in `contracts/foundry.toml`** itself (not in a file it `extends`), refused when missing, since forge only warns and compiles with the default profile;
+- **the solc version pinned** there (`solc_version = "0.8.28"`). It must be the version the build is given, checked before compiling, because forge would otherwise use the one it is given without a word;
+- **`evm_version` pinned** too, which the build does not check: unset, it is the default of the forge that runs (nixpkgs', not the one in `package.json`), so a `nix flake update` could change the bytecode and the addresses;
+- **in `contracts/package.json`**: `rocketh` 0.33 or later, `@rocketh/node` 0.29 or later with the packages its in-process chain needs (`webevm`, `@webevm/devnode`, `evm2-wasm`), `@rocketh/forge`, `@rocketh/export`, `tsx` and `viem`;
+- **deploy scripts that ask the chain for nothing it lacks**: it refuses a call at a past block, a transaction above 16,777,216 gas, `evm_setAutomine`, `evm_setIntervalMining` and `debug_traceTransaction`.
+
+forge runs solc as a program, so it is given the native Linux build (through `FOUNDRY_SOLC`), where Hardhat is given the WASM one. The default is 0.8.28 for both. A game on another version names it in `"lan".solc`, and **the hash is of the build its toolchain runs**, so it changes when the game moves from Hardhat to forge: take it from [`linux-amd64/list.json`](https://binaries.soliditylang.org/linux-amd64/list.json) instead of [`wasm/list.json`](https://binaries.soliditylang.org/wasm/list.json) (`nix hash convert --hash-algo sha256 --to sri <hex>`). For 0.8.24, for example:
+
+```json
+"solc": {
+  "version": "0.8.24+commit.e11b9ed9",
+  "hash": "sha256-+wOimlF0UrnxK89FnvN9ClQ3Zbs7vJEecKh9ajfDDV8="
+}
+```
+
+Moving a game from Hardhat to forge changes its addresses even when the code is the same: the metadata solc appends to the bytecode names the source files as each toolchain does.
 
 **Check it in CI**, not in a local verify: on a machine that has built the old hash, `nix build` trusts it and passes with a stale one (`nix build --rebuild git+file://$PWD#lan.pnpmDeps` fetches again and compares). This job, on a fresh machine, fails on a stale hash, on a deploy the box could not replay and on a broken web build.
 
@@ -303,11 +327,14 @@ All under `services.ethereumLanNode`:
 nix build .#checks.x86_64-linux.vm -L
 nix build .#checks.x86_64-linux.wired -L
 nix build .#checks.x86_64-linux.rocketh-game-args
+nix build .#checks.x86_64-linux.rocketh-game -L
 ```
 
 boots the whole box in a VM with no internet, with two simulated radios: it checks the chain, the faucet, the explorer (including that it answers on whatever host it is reached by), a deterministic game deploy, a phone joining the hotspot with WPA2 and getting a DHCP lease, and the reset. `wired` covers the Ethernet port: a link-local laptop reaching a box without the fallback server, a PC on a switch getting its address from the box, a router joining that switch (the box steps aside, the PC moves and keeps reaching the box by name), and a box booting onto a network with a router (it never serves).
 
-`rocketh-game-args` only evaluates: where `lib.mkRockethGame` takes a game's pnpm hash from (`nix/pnpm-deps.hash`, an argument, never the old package.json field), over the fixture repos in `nix/tests/rocketh-game-args/`.
+`rocketh-game-args` only evaluates: where `lib.mkRockethGame` takes a game's pnpm hash from (`nix/pnpm-deps.hash`, an argument, never the old package.json field) and which toolchain it picks, over the fixture repos in `nix/tests/rocketh-game-args/`.
+
+`rocketh-game` builds a small game with `lib.mkRockethGame`, with Hardhat and with forge: both must record the same transactions, a deploy that is not deterministic or not guarded must be refused, and the deploy command runs twice against geth on the box's genesis. Its first build downloads the game's npm packages.
 
 Not covered yet: a deploy from a fully offline laptop, `<hostname>.local` from a phone on the hotspot, and a pulled Ethernet cable (the fallback server stops on lost carrier; the test never unplugs).
 
@@ -329,7 +356,8 @@ nix/pkgs/                 faucet-server and the example game
 nix/rocketh-game/         lib.mkRockethGame: a template-tree game's package
 nix/tests/vm.nix          the VM test
 nix/tests/wired.nix       the Ethernet port's VM test
-nix/tests/rocketh-game-args/  where mkRockethGame reads a game's hash from (evaluation only)
+nix/tests/rocketh-game-args/  where mkRockethGame reads a game's hash and toolchain from (evaluation only)
+nix/tests/rocketh-game/   a small game mkRockethGame builds with Hardhat and with forge
 docs/adr/                 decisions and why
 examples/host.nix         a minimal host to start from
 legacy/                   the old docker compose setup

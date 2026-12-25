@@ -1,0 +1,15 @@
+# The metadata is left out (as in hardhat.config.ts) because it names the source
+# files as each toolchain does: without it both give the same bytecode, so the
+# test can compare what they record.
+[profile.default]
+src = "src"
+libs = ["node_modules"]
+auto_detect_remappings = false
+solc_version = "0.8.28"
+evm_version = "cancun"
+bytecode_hash = "none"
+cbor_metadata = false
+
+[profile.production]
+optimizer = true
+optimizer_runs = 999999

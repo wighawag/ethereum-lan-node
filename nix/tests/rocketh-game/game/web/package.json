@@ -1,0 +1,13 @@
+{
+	"name": "lan-fixture-web",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"devDependencies": {
+		"@sveltejs/adapter-static": "^4.0.1",
+		"@sveltejs/kit": "^3.4.1",
+		"@sveltejs/vite-plugin-svelte": "^7.3.0",
+		"svelte": "^5.59.2",
+		"vite": "^8.2.0"
+	}
+}

@@ -1,6 +1,6 @@
 # A game from wighawag's template tree (jolly-roger and everything built on it:
-# hardhat + rocketh in contracts/, SvelteKit in web/), packaged for this box in
-# the shape nix/games.nix expects:
+# rocketh in contracts/, with Hardhat or forge, SvelteKit in web/), packaged for
+# this box in the shape nix/games.nix expects:
 #
 #   $out/web/              the SvelteKit static build
 #   $out/bin/<deployBin>   puts the contracts on the box's chain, idempotently
@@ -15,9 +15,14 @@
 # Built with NO network, like every Nix build, which is the point: nothing the
 # game needs at play time may come from the internet either.
 #
-# - Solidity: hardhat would download solc; it is given the official WASM build
-#   instead (SOLC_PATH, which the repo's contracts/hardhat.config.ts passes as
-#   the compiler `path`): the same compiler, so the same bytecode.
+# - The toolchain is the repo's: Hardhat when contracts/ holds a hardhat.config,
+#   forge when it holds a foundry.toml (`toolchain` below decides when it holds
+#   both).
+# - Solidity: either would download solc; it is given the official build
+#   instead: the same compiler, so the same bytecode. Hardhat gets the WASM one
+#   (SOLC_PATH, which the repo's contracts/hardhat.config.ts passes as the
+#   compiler `path`), forge the native Linux one (FOUNDRY_SOLC, its own
+#   setting), since it runs solc as a program.
 # - Addresses: the contracts are deployed at BUILD time into a throwaway chain
 #   with the box's chain id (./build/deploy.ts, copied into the repo's
 #   contracts/scripts/lan-build/ for the build). Every one goes through the
@@ -29,9 +34,12 @@
 #   the hotspot, on a venue network and by name.
 #
 # WHAT THE REPO MUST STILL CARRY, because nothing outside it can supply it:
-# - `path: process.env.SOLC_PATH || undefined` on each solc profile of
-#   contracts/hardhat.config.ts (hardhat has no other way to take a compiler
-#   it did not download);
+# - with Hardhat, `path: process.env.SOLC_PATH || undefined` on each solc
+#   profile of contracts/hardhat.config.ts (hardhat has no other way to take a
+#   compiler it did not download);
+# - with forge, a `production` profile and a pinned solc version in
+#   contracts/foundry.toml, and in contracts/package.json what compiles and
+#   deploys without Hardhat: "Building with forge" in README.md lists it;
 # - `withGuardRecording(extensions)` in contracts/rocketh/deploy.ts, with
 #   contracts/rocketh/guard-recording.ts, so a guarded `execute` reports its
 #   guard to ./build/record.ts (deploy scripts take `execute` from there, so
@@ -72,10 +80,17 @@
   description ? null,
   # What the box runs to deploy. Default: "<name>-deploy".
   deployBin ? null,
-  # The solc WASM build, which must be the version contracts/hardhat.config.ts
-  # compiles with: {"version": "0.8.28+commit.7893614a", "hash": "sha256-..."}
-  # (the hash is the sha256 in https://binaries.soliditylang.org/wasm/list.json,
-  # as an SRI hash: nix hash convert --to sri sha256:<hex>). Default: 0.8.28.
+  # "hardhat" or "forge": what compiles the contracts and gives the build its
+  # throwaway chain. Default: the one whose config contracts/ holds
+  # (hardhat.config.* or foundry.toml). Needed only when it holds both, which is
+  # refused otherwise; naming one whose config is not there is refused too.
+  toolchain ? null,
+  # The official solc build, which must be the version the repo's config
+  # compiles with: {"version": "0.8.28+commit.7893614a", "hash": "sha256-..."}.
+  # The hash is of the build the toolchain runs, so it changes with it: the
+  # sha256 in https://binaries.soliditylang.org/wasm/list.json for Hardhat, in
+  # https://binaries.soliditylang.org/linux-amd64/list.json for forge, as an SRI
+  # hash (nix hash convert --hash-algo sha256 --to sri <hex>). Default: 0.8.28.
   solc ? null,
   # Shell, run from the repo root before the contracts are compiled (what they
   # or the web app need built first). Default: nothing.
@@ -106,6 +121,7 @@
   runCommand,
   foundry,
   jq,
+  autoPatchelfHook,
 }: let
   webConfig = lib.importJSON "${src}/web/src/web-config.json";
   packageJson = lib.importJSON "${src}/package.json";
@@ -154,6 +170,7 @@
   description' = value description "description";
   deployBin' = value deployBin "deployBin";
   solc' = value solc "solc";
+  toolchainArg = value toolchain "toolchain";
   preBuild' =
     if value preBuild "preBuild" != null
     then value preBuild "preBuild"
@@ -171,23 +188,114 @@
     then deployBin'
     else "${pname}-deploy";
 
-  # The official WASM build of solc (https://binaries.soliditylang.org/wasm/list.json,
-  # whose sha256 the hash is): the same compiler as the native build hardhat
-  # would download, with nothing to patch. (The native build wants /lib64's
-  # loader, and once patched, hardhat's binary-or-wasm sniffing takes it for
-  # text.) The version must be the one in contracts/hardhat.config.ts: a repo
-  # that compiles with another one says so with `solc`.
+  # The toolchain: what contracts/ holds a config for, unless the game says.
+  contractsHas = file: builtins.pathExists "${src}/contracts/${file}";
+  configs = {
+    hardhat = builtins.any contractsHas (map (ext: "hardhat.config.${ext}") ["ts" "mts" "cts" "js" "mjs" "cjs"]);
+    forge = contractsHas "foundry.toml";
+  };
+  toolchain' =
+    if toolchainArg != null
+    then
+      if !(configs ? ${toolchainArg})
+      then throw "${packageJson.name}: the toolchain is \"hardhat\" or \"forge\", not \"${toolchainArg}\"."
+      else if !configs.${toolchainArg}
+      then throw "${packageJson.name}: the toolchain is said to be ${toolchainArg}, but contracts/ holds no ${configName.${toolchainArg}}."
+      else toolchainArg
+    else if configs.hardhat && configs.forge
+    then
+      throw (
+        "${packageJson.name}: contracts/ holds both a hardhat.config and a foundry.toml. "
+        + "Say which one builds the game, with \"toolchain\": \"hardhat\" or \"forge\" in package.json's \"lan\" field."
+      )
+    else if configs.hardhat
+    then "hardhat"
+    else if configs.forge
+    then "forge"
+    else
+      throw (
+        "${packageJson.name}: contracts/ holds neither a hardhat.config nor a foundry.toml "
+        + "(a git+file source sees only what git tracks)."
+      );
+  configName = {
+    hardhat = "hardhat.config";
+    forge = "foundry.toml";
+  };
+  withForge = toolchain' == "forge";
+
+  # The official solc build (https://binaries.soliditylang.org, whose sha256 the
+  # hash is), of the version in the repo's config: a repo that compiles with
+  # another one says so with `solc`.
   solcBuild =
     if solc' != null
     then solc'
     else {
       version = "0.8.28+commit.7893614a";
-      hash = "sha256-cu9YCm7FlDEwAo5SlDE/JOlDVSCsyJ+Mnb/QE52a4UY=";
+      hash =
+        if withForge
+        then "sha256-mg+34NssBkHbrhxcxkXcaGggyDr1FiJquxwKL3ZjbyU="
+        else "sha256-cu9YCm7FlDEwAo5SlDE/JOlDVSCsyJ+Mnb/QE52a4UY=";
     };
+  # "0.8.28" of "0.8.28+commit.7893614a": what a config names.
+  solcVersion = lib.head (lib.splitString "+" solcBuild.version);
+  # Hardhat's: the WASM build, the same compiler as the native build hardhat
+  # would download, with nothing to patch. (The native build wants /lib64's
+  # loader, and once patched, hardhat's binary-or-wasm sniffing takes it for
+  # text.)
   soljson = fetchurl {
     url = "https://binaries.soliditylang.org/wasm/soljson-v${solcBuild.version}.js";
     inherit (solcBuild) hash;
   };
+  # forge's: the native build, which forge runs as a program (it refuses the
+  # WASM one), with its loader patched where it has one.
+  solcNative = stdenv.mkDerivation {
+    pname = "solc-linux-amd64";
+    inherit (solcBuild) version;
+    src = fetchurl {
+      url = "https://binaries.soliditylang.org/linux-amd64/solc-linux-amd64-v${solcBuild.version}";
+      inherit (solcBuild) hash;
+    };
+    dontUnpack = true;
+    dontStrip = true;
+    nativeBuildInputs = [autoPatchelfHook];
+    buildInputs = [stdenv.cc.cc.lib];
+    installPhase = "install -Dm755 $src $out/bin/solc";
+    doInstallCheck = true;
+    installCheckPhase = "$out/bin/solc --version | grep -F 'Version: ${solcBuild.version}'";
+  };
+
+  # forge only warns about a profile that is not there, and compiles with the
+  # default one: other bytecode, so other addresses.
+  foundryToml = lib.importTOML "${src}/contracts/foundry.toml";
+  compileWithForge =
+    if !(foundryToml ? profile.production)
+    then throw "${packageJson.name}: contracts/foundry.toml has no [profile.production] of its own (one from a file it `extends` is not seen), which the contracts are built with."
+    else ''
+      export FOUNDRY_PROFILE=production
+      # FOUNDRY_SOLC wins over the version foundry.toml names, so another one
+      # would compile without a word: compare them.
+      wanted=$(env -u FOUNDRY_SOLC ${foundry}/bin/forge config --json | node -p 'JSON.parse(fs.readFileSync(0, "utf8")).solc')
+      if [ "$wanted" != "${solcVersion}" ]; then
+        echo "${pname}: contracts/foundry.toml pins solc $wanted, and this build is given ${solcVersion}. Pin the version (solc_version) and, when it is not the default 0.8.28, name its native build in package.json's \"lan\".solc." >&2
+        exit 1
+      fi
+      ${foundry}/bin/forge build --skip test --skip script
+      pnpm exec rocketh-forge artifacts
+    '';
+  # Per toolchain: compile the contracts with the production profile, and run a
+  # script of theirs.
+  compile =
+    if withForge
+    then compileWithForge
+    else "pnpm exec hardhat compile --build-profile production";
+  runDeploy =
+    if withForge
+    then "pnpm exec tsx"
+    else "pnpm exec hardhat run --build-profile production";
+  runExport =
+    if withForge
+    then "pnpm exec tsx"
+    else "pnpm exec hardhat run";
 
   # The deploy needs `cast` alone: copied out of foundry, it is 90 MB instead
   # of foundry's 370 (forge, anvil, chisel...), which matters when the closure
@@ -210,7 +318,7 @@ in
     version = "0.0.0";
     inherit src;
 
-    nativeBuildInputs = [nodejs_24 pnpm pnpmConfigHook];
+    nativeBuildInputs = [nodejs_24 pnpm pnpmConfigHook] ++ lib.optional withForge foundry;
 
     pnpmDeps = fetchPnpmDeps {
       inherit (finalAttrs) pname version src;
@@ -218,15 +326,26 @@ in
       hash = hash';
     };
 
-    env = {
-      LAN_CHAIN_ID = toString chainId;
-      SOLC_PATH = "${soljson}";
-      HARDHAT_DISABLE_TELEMETRY_PROMPT = "true";
-      # package.json pins a pnpm (packageManager), which pnpm would otherwise
-      # try to download to run itself as; the one nixpkgs gives has the same
-      # major (see `pnpm` above).
-      npm_config_manage_package_manager_versions = "false";
-    };
+    env =
+      {
+        LAN_CHAIN_ID = toString chainId;
+        LAN_TOOLCHAIN = toolchain';
+        # package.json pins a pnpm (packageManager), which pnpm would otherwise
+        # try to download to run itself as; the one nixpkgs gives has the same
+        # major (see `pnpm` above).
+        npm_config_manage_package_manager_versions = "false";
+      }
+      // (
+        if withForge
+        then {
+          FOUNDRY_SOLC = "${solcNative}/bin/solc";
+          FOUNDRY_OFFLINE = "true";
+        }
+        else {
+          SOLC_PATH = "${soljson}";
+          HARDHAT_DISABLE_TELEMETRY_PROMPT = "true";
+        }
+      );
 
     preBuild = preBuild';
     preWebBuild = preWebBuild';
@@ -250,13 +369,14 @@ in
       # to the app with the box's chain described (a chain no public list
       # knows, so the repo's rocketh config need not name it).
       pushd contracts
+      mkdir -p scripts
       cp -r ${./build} scripts/lan-build
       chmod -R u+w scripts/lan-build
-      pnpm exec hardhat compile --build-profile production
+      ${compile}
       LAN_TRANSACTIONS=$TMPDIR/lan.transactions.json \
-        pnpm exec hardhat run --build-profile production scripts/lan-build/deploy.ts
+        ${runDeploy} scripts/lan-build/deploy.ts
       LAN_EXPORT_TS=../web/src/lib/deployments.ts \
-        pnpm exec hardhat run scripts/lan-build/export.ts
+        ${runExport} scripts/lan-build/export.ts
       # Gone before tsc, which compiles scripts/ into the package's JS.
       rm -r scripts/lan-build
       # The package's JS (dist/), which the web app may import: with/embedded-

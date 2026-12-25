@@ -1,0 +1,10 @@
+node_modules
+out
+cache
+artifacts
+generated
+dist
+deployments
+build
+.svelte-kit
+deployments.ts
