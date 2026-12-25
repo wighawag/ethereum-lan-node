@@ -1,0 +1,5 @@
+[profile.default]
+solc_version = "0.8.28"
+
+[profile.production]
+optimizer = true
