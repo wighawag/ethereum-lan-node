@@ -86,6 +86,11 @@
         module = self.nixosModules.default;
         exampleGame = self.packages.${system}.example-game;
       };
+      # Several games deploying onto a fresh chain at once, one of them broken.
+      deploys = import ./nix/tests/deploys.nix {
+        inherit pkgs lib;
+        module = self.nixosModules.default;
+      };
       # The Ethernet port: a direct cable, a switch with no router, a router
       # appearing on that switch, and a box that must never serve.
       wired = import ./nix/tests/wired.nix {

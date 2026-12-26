@@ -39,6 +39,37 @@ if [ "$(cast code --rpc-url "$ETH_NODE_URI" "$factory")" = "0x" ]; then
 	exit 1
 fi
 
+account_address() { # <account index>
+	cast wallet address --mnemonic "$MNEMONIC" --mnemonic-index "$1"
+}
+
+# A run that was stopped may have left a transaction waiting for its block. A
+# setup call among them has not changed what its guard reads yet, so it would be
+# sent again: wait for what each account has pending now (and no more: a busy
+# faucet goes on adding).
+for account in $(jq -r '[.transactions[].account] | unique[]' "$TRANSACTIONS"); do
+	from=$(account_address "$account")
+	pending=$(cast nonce --rpc-url "$ETH_NODE_URI" --block pending "$from")
+	mined=$(cast nonce --rpc-url "$ETH_NODE_URI" "$from")
+	while [ "$mined" -lt "$pending" ]; do
+		sleep 0.5
+		mined=$(cast nonce --rpc-url "$ETH_NODE_URI" "$from")
+	done
+done
+
+# Sends from the mnemonic's account <index>, after whatever that account has
+# pending: `cast send` alone takes the nonce of the last block, which on a box
+# is refused ("replacement transaction underpriced") for as long as a claim the
+# faucet paid from account 0 waits for its block. A claim can still come between
+# the two commands, and the box then runs the deploy again (nix/games.nix).
+send() { # <account index> <cast send arguments>
+	local from nonce
+	from=$(account_address "$1")
+	nonce=$(cast nonce --rpc-url "$ETH_NODE_URI" --block pending "$from")
+	cast send --rpc-url "$ETH_NODE_URI" --mnemonic "$MNEMONIC" --mnemonic-index "$1" \
+		--nonce "$nonce" "${@:2}" >/dev/null
+}
+
 # What a recorded call's guard reads now, normalised for comparison.
 guard_reads() { # <index>
 	local check kind to
@@ -63,9 +94,8 @@ for i in $(seq 0 $((count - 1))); do
 	account=$(jq -r ".transactions[$i].account" "$TRANSACTIONS")
 	if [ "$(jq -r ".transactions[$i].kind // \"create2\"" "$TRANSACTIONS")" = call ]; then
 		if [ "$(guard_reads "$i")" != "$(guard_expects "$i")" ]; then
-			cast send --rpc-url "$ETH_NODE_URI" --mnemonic "$MNEMONIC" --mnemonic-index "$account" \
-				--value "$(jq -r ".transactions[$i].value" "$TRANSACTIONS")" \
-				"$(jq -r ".transactions[$i].to" "$TRANSACTIONS")" "$(jq -r ".transactions[$i].data" "$TRANSACTIONS")" >/dev/null
+			send "$account" --value "$(jq -r ".transactions[$i].value" "$TRANSACTIONS")" \
+				"$(jq -r ".transactions[$i].to" "$TRANSACTIONS")" "$(jq -r ".transactions[$i].data" "$TRANSACTIONS")"
 			sent=$((sent + 1))
 			if [ "$(guard_reads "$i")" != "$(guard_expects "$i")" ]; then
 				echo "$name: transaction $i to $(jq -r ".transactions[$i].to" "$TRANSACTIONS") did not take the effect its guard expects" >&2
@@ -80,8 +110,7 @@ for i in $(seq 0 $((count - 1))); do
 		# salt ++ init code, as one argument: Linux allows 128 KiB for one, and
 		# init code is at most 49152 bytes (EIP-3860), under 100k hex characters.
 		data=$(jq -r ".transactions[$i].data" "$TRANSACTIONS")
-		cast send --rpc-url "$ETH_NODE_URI" --mnemonic "$MNEMONIC" --mnemonic-index "$account" \
-			"$factory" "$data" >/dev/null
+		send "$account" "$factory" "$data"
 		sent=$((sent + 1))
 	fi
 	if [ "$(cast code --rpc-url "$ETH_NODE_URI" "$address")" = "0x" ]; then

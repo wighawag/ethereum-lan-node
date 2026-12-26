@@ -35,6 +35,9 @@
 #   ETH_NODE_URI   the chain RPC (local)       CHAIN_ID   the chain id
 #   MNEMONIC       the funded test mnemonic    STATE_DIRECTORY  their own dir
 # and their state lives under stateDir/games/<name>, so a reset wipes it.
+#
+# THE DEPLOYS RUN ONE AT A TIME, and one that fails is run again a few times:
+# they all send from the same accounts (see deployScript below).
 {
   config,
   lib,
@@ -103,6 +106,11 @@
           type = lib.types.str;
           default = lan.deploy.bin or "";
         };
+        timeout = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 600;
+          description = "Seconds one run of the deploy may take before it is stopped, so that one that never ends does not keep the other games' waiting.";
+        };
       };
     };
   };
@@ -123,6 +131,44 @@
     ProtectHome = true;
     PrivateTmp = true;
   };
+
+  # A game's deploy, one game at a time. Every game's sends from the first
+  # accounts of the same mnemonic, and two that send at once take the same nonce:
+  # the node refuses one of them ("replacement transaction underpriced").
+  #
+  # A LOCK, not an order between the units: it is let go however a deploy ends,
+  # so one that fails holds up nobody, and a game's unit names no other game, so
+  # adding one to a running box restarts none of the others'. What is locked is
+  # the games' directory itself, which is there before any deploy, and which a
+  # reset removes only once they are stopped.
+  #
+  # AND A RETRY, because the lock cannot cover who else sends from those
+  # accounts: the faucet pays from account 0 whenever a player claims (it stays
+  # up, a claim must not wait for a deploy), and the mnemonic is public. A deploy is idempotent, so a new run sends only what is
+  # missing. Five runs and no more: a deploy that is broken has to end up failed,
+  # not keep the boot or a switch waiting. One that was stopped for taking too
+  # long (or killed: `timeout` says 137 for both) is not run again, for the same
+  # reason.
+  #
+  # `--close`: the deploy does not inherit the lock, so nothing it leaves running
+  # can keep it.
+  deployScript = n: g: ''
+    for attempt in 1 2 3 4 5; do
+      code=0
+      flock --close ${top.stateDir}/games \
+        timeout --kill-after=10 ${toString g.deploy.timeout} ${g.package}/bin/${g.deploy.bin} || code=$?
+      case $code in
+        0) exit 0 ;;
+        124 | 137)
+          echo "${n}: the deploy was stopped ($code): it may run for ${toString g.deploy.timeout} s" >&2
+          exit 1
+          ;;
+      esac
+      echo "${n}: the deploy failed ($code), run $attempt of 5" >&2
+      sleep 3
+    done
+    exit 1
+  '';
 
   # What the landing page knows at build time. Links are made relative to the
   # host the visitor used, in the browser, so this holds ports and no hosts.
@@ -262,12 +308,13 @@ in {
             after = ["ethereum-lan-node-chain.service"];
             requires = ["ethereum-lan-node-chain.service"];
             environment = gameEnv n;
+            path = [pkgs.util-linux];
+            script = deployScript n g;
             serviceConfig =
               sandbox n
               // {
                 Type = "oneshot";
                 RemainAfterExit = true;
-                ExecStart = "${g.package}/bin/${g.deploy.bin}";
               };
           };
         }

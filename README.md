@@ -136,12 +136,13 @@ passthru.lan = {
 };
 ```
 
-The server and the deploy get `ETH_NODE_URI` (the chain, local), `CHAIN_ID`, `MNEMONIC` and their own `STATE_DIRECTORY` (wiped by a reset). The deploy runs once the chain answers and before the server starts. See [`nix/games.nix`](nix/games.nix), the example game in [`nix/pkgs/example-game`](nix/pkgs/example-game/default.nix), and conquest-demo's `nix/lan.nix` for a real SvelteKit + node one.
+The server and the deploy get `ETH_NODE_URI` (the chain, local), `CHAIN_ID`, `MNEMONIC` and their own `STATE_DIRECTORY` (wiped by a reset). The deploy runs once the chain answers and before the server starts, one game's at a time, since they all send from the same accounts. One that fails is run again, up to five runs in all, so it must be idempotent, and it is stopped after `deploy.timeout` seconds; one that still fails is left failed and holds up no other game. See [`nix/games.nix`](nix/games.nix), the example game in [`nix/pkgs/example-game`](nix/pkgs/example-game/default.nix), and conquest-demo's `nix/lan.nix` for a real SvelteKit + node one.
 
 Things worth knowing when packaging:
 
 - **Build the web app with same-host URLs** (`PUBLIC_NODE_URL="//:8545"`, a faucet at `//:34010`, a room server at the page's host and its own port), so one build works on every address the box answers on.
 - **Deploy deterministically** (CREATE2 through the predeployed proxy): then the addresses the web build embeds are right on every box and after every reset, and the build can even run its deploy against a throwaway chain from the same genesis to get them.
+- **Send with the account's pending nonce** in a deploy of your own (`cast send --nonce "$(cast nonce --block pending <account>)"`): the faucet pays from account 0, and a bare `cast send` takes the nonce of the last block, which the node refuses while a claim is pending. `lib.mkRockethGame`'s deploy does this.
 - **Pin anything a build derives from git**: there is no `.git` in the Nix sandbox. A SvelteKit config that falls back to a timestamp computes a different one in each build process, and the prerendered HTML then names a different build than its JS, so the page renders and never hydrates. `lib.mkRockethGame` exports `SVELTEKIT_VERSION_NAME` (the flake's revision) to the web build for a config to read before git, and on a tree still on SvelteKit 2 also rewrites the fallback line of its `svelte.config.js`.
 
 ### A game from the template tree
@@ -326,11 +327,14 @@ All under `services.ethereumLanNode`:
 ```
 nix build .#checks.x86_64-linux.vm -L
 nix build .#checks.x86_64-linux.wired -L
+nix build .#checks.x86_64-linux.deploys -L
 nix build .#checks.x86_64-linux.rocketh-game-args
 nix build .#checks.x86_64-linux.rocketh-game -L
 ```
 
 boots the whole box in a VM with no internet, with two simulated radios: it checks the chain, the faucet, the explorer (including that it answers on whatever host it is reached by), a deterministic game deploy, a phone joining the hotspot with WPA2 and getting a DHCP lease, and the reset. `wired` covers the Ethernet port: a link-local laptop reaching a box without the fallback server, a PC on a switch getting its address from the box, a router joining that switch (the box steps aside, the PC moves and keeps reaching the box by name), and a box booting onto a network with a router (it never serves).
+
+`deploys` puts several games on a box whose chain is empty, a first boot and then several resets: every deploy that can end does, beside one that always fails, one that never ends and a faucet paying from the same account. It also kills a deploy halfway, adds a game to the running box and boots it again, which sends nothing.
 
 `rocketh-game-args` only evaluates: where `lib.mkRockethGame` takes a game's pnpm hash from (`nix/pnpm-deps.hash`, an argument, never the old package.json field) and which toolchain it picks, over the fixture repos in `nix/tests/rocketh-game-args/`.
 
@@ -356,6 +360,7 @@ nix/pkgs/                 faucet-server and the example game
 nix/rocketh-game/         lib.mkRockethGame: a template-tree game's package
 nix/tests/vm.nix          the VM test
 nix/tests/wired.nix       the Ethernet port's VM test
+nix/tests/deploys.nix     the games' deploys on one chain, in a VM
 nix/tests/rocketh-game-args/  where mkRockethGame reads a game's hash and toolchain from (evaluation only)
 nix/tests/rocketh-game/   a small game mkRockethGame builds with Hardhat and with forge
 docs/adr/                 decisions and why
